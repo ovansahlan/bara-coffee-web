@@ -2,6 +2,7 @@ import {
   calcShiftMetrics,
   formatAttendanceShiftLabel,
   formatTimeWibFromIso,
+  getLocalDateStr,
 } from './calc';
 import {
   fetchHydratedShifts,
@@ -24,16 +25,22 @@ export interface GoogleSheetsSyncResult {
   error?: string;
 }
 
+const SYNC_WINDOW_DAYS = 90;
+
 export async function buildGoogleSheetsSyncPayload() {
+  const fromDate = getLocalDateStr(-(SYNC_WINDOW_DAYS - 1));
   const [outlets, settings, shifts, attendances, cashAdvances, payrolls, ownerExpenses] = await Promise.all([
     getOutletsAdmin(),
     getAppSettings(),
-    fetchHydratedShifts({ includeCorrections: false }),
-    fetchAttendances({}),
+    fetchHydratedShifts({ fromDate, includeCorrections: false }),
+    fetchAttendances({ fromDate }),
     fetchCashAdvances({}),
     fetchPayrolls(),
-    fetchOwnerExpenses({}).catch(() => []),
+    fetchOwnerExpenses({ fromDate }).catch(() => []),
   ]);
+
+  const recentPayrolls = payrolls.filter((p) => p.toDate >= fromDate);
+  const relevantCashAdvances = cashAdvances.filter((c) => c.date >= fromDate || c.remainingAmount > 0);
 
   const outletNameById = new Map(outlets.map((o) => [o.id, o.name]));
   const resolveOutletName = (oid: string) =>
@@ -120,7 +127,7 @@ export async function buildGoogleSheetsSyncPayload() {
   ]);
 
   // 5. Kasbon_Pinjaman
-  const kasbonRows = cashAdvances.map((c) => [
+  const kasbonRows = relevantCashAdvances.map((c) => [
     c.date,
     resolveOutletName(c.outletId),
     c.employeeName,
@@ -138,7 +145,7 @@ export async function buildGoogleSheetsSyncPayload() {
   ]);
 
   // 6. Payroll
-  const payrollRows = payrolls.flatMap((p) =>
+  const payrollRows = recentPayrolls.flatMap((p) =>
     p.items.map((it) => [
       p.periodLabel,
       p.fromDate,
@@ -176,6 +183,7 @@ export async function buildGoogleSheetsSyncPayload() {
   ]);
 
   return {
+    syncWindowDays: SYNC_WINDOW_DAYS,
     outlets: outlets.map((o) => o.name),
     categories: settings.expenseCategories,
     ownerCategories: ['Belanja Bahan', 'Operasional', 'Perlengkapan', 'Lain-Lain'],

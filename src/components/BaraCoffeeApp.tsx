@@ -553,16 +553,16 @@ export default function BaraCoffeeApp() {
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--card)]/95 backdrop-blur border-t border-[var(--border)] safe-bottom"
       >
         <div
-          className={`max-w-2xl mx-auto grid ${
+          className={`max-w-3xl mx-auto flex overflow-x-auto no-scrollbar sm:grid ${
             navItems.length === 7
-              ? 'grid-cols-7'
+              ? 'sm:grid-cols-7'
               : navItems.length === 6
-                ? 'grid-cols-6'
+                ? 'sm:grid-cols-6'
                 : navItems.length === 5
-                  ? 'grid-cols-5'
+                  ? 'sm:grid-cols-5'
                   : navItems.length === 4
-                    ? 'grid-cols-4'
-                    : 'grid-cols-3'
+                    ? 'sm:grid-cols-4'
+                    : 'sm:grid-cols-3'
           }`}
         >
           {navItems.map((item) => {
@@ -572,7 +572,7 @@ export default function BaraCoffeeApp() {
                 key={item.id}
                 type="button"
                 onClick={() => handleSwitchTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 transition-colors cursor-pointer ${
+                className={`relative flex-1 min-w-[70px] sm:min-w-0 min-h-[52px] flex flex-col items-center justify-center gap-0.5 py-2 px-1.5 transition-colors cursor-pointer shrink-0 ${
                   active ? 'text-[var(--primary)] font-semibold' : 'text-[var(--muted-foreground)] font-medium'
                 }`}
               >

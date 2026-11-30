@@ -343,24 +343,25 @@ export default function OwnerExpensesView({ outlets, onToast }: OwnerExpensesVie
       <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">Riwayat Pengeluaran Owner</h3>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
             <input
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
+              aria-label="Dari tanggal"
+              className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
             />
-            <span className="text-xs text-[var(--muted-foreground)]">s/d</span>
             <input
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
+              aria-label="Sampai tanggal"
+              className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
             />
             <select
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
+              className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
             >
               <option value="all">Semua Kategori</option>
               {OWNER_CATEGORIES.map((c) => (
@@ -372,7 +373,7 @@ export default function OwnerExpensesView({ outlets, onToast }: OwnerExpensesVie
             <select
               value={filterOutlet}
               onChange={(e) => setFilterOutlet(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
+              className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs"
             >
               <option value="all">Semua Outlet</option>
               {outlets.map((o) => (

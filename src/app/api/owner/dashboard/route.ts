@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/session';
 import { fetchHydratedShifts, getOutletsPublic } from '@/lib/db';
-import { fetchOwnerExpenses } from '@/lib/hr-db';
+import { fetchOwnerExpenses, fetchPayrolls } from '@/lib/hr-db';
 import { calcShiftMetrics, getLocalDateStr, makeShiftId } from '@/lib/calc';
 
 export const dynamic = 'force-dynamic';
@@ -27,14 +27,21 @@ export async function GET(req: Request) {
             ? getLocalDateStr(-29)
             : null;
 
-    const [outlets, allShifts, ownerExpenses] = await Promise.all([
+    const [outlets, allShifts, ownerExpenses, allPayrolls] = await Promise.all([
       getOutletsPublic(),
       fetchHydratedShifts({}),
       fetchOwnerExpenses({
         fromDate: fromDate || undefined,
         outletId: outletFilter !== 'all' ? outletFilter : undefined,
       }).catch(() => []),
+      fetchPayrolls().catch(() => []),
     ]);
+
+    const filteredPayrolls = allPayrolls.filter((p) => {
+      if (p.status !== 'paid') return false;
+      if (fromDate && p.toDate < fromDate) return false;
+      return true;
+    });
 
     // Build today's live cards per outlet + continuous running cash balance
     const shiftById = new Map(allShifts.map((s) => [s.id, s]));
@@ -73,6 +80,7 @@ export async function GET(req: Request) {
       todayCards,
       shifts: filteredShifts,
       ownerExpenses,
+      payrolls: filteredPayrolls,
     });
   } catch (err) {
     return NextResponse.json(

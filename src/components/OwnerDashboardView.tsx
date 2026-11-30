@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DEFAULT_CASH_DROP_METHODS, calcShiftMetrics, formatDateIndo, formatDateTimeShort, formatRp, getLocalDateStr } from '@/lib/calc';
-import type { AppSettingsPublic, OutletPublic, OwnerExpenseRecord, ShiftRecord } from '@/lib/types';
+import type { AppSettingsPublic, OutletPublic, OwnerExpenseRecord, PayrollRunRecord, ShiftRecord } from '@/lib/types';
 
 interface TodayOutletCard {
   outlet: OutletPublic;
@@ -74,9 +74,10 @@ export default function OwnerDashboardView({
   const [todayCards, setTodayCards] = useState<TodayOutletCard[]>([]);
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
   const [ownerExpenses, setOwnerExpenses] = useState<OwnerExpenseRecord[]>([]);
+  const [payrolls, setPayrolls] = useState<PayrollRunRecord[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<ShiftRecord | null>(null);
   const [syncingSheet, setSyncingSheet] = useState(false);
-  const [detailTab, setDetailTab] = useState<'shifts' | 'expenses' | 'cashdrops' | 'audit'>('shifts');
+  const [detailTab, setDetailTab] = useState<'shifts' | 'expenses' | 'cashdrops' | 'pnl' | 'audit'>('shifts');
 
   async function handleSyncGoogleSheet() {
     setSyncingSheet(true);
@@ -105,6 +106,7 @@ export default function OwnerDashboardView({
       setTodayCards(data.todayCards || []);
       setShifts(data.shifts || []);
       setOwnerExpenses(data.ownerExpenses || []);
+      setPayrolls(data.payrolls || []);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       onToast(err instanceof Error ? err.message : 'Gagal memuat Dashboard.', 'error');
@@ -395,6 +397,51 @@ export default function OwnerDashboardView({
     () => ownerExpenses.reduce((s, e) => s + e.amount, 0),
     [ownerExpenses]
   );
+
+  const pnlData = useMemo(() => {
+    const visibleOutlets = outletFilter === 'all' ? outlets : outlets.filter((o) => o.id === outletFilter);
+    const outletCount = Math.max(1, outlets.length);
+
+    const rows = visibleOutlets.map((o) => {
+      const outletShifts = shifts.filter((r) => r.outletId === o.id);
+      const omset = outletShifts.reduce((s, r) => s + calcShiftMetrics(r).totalOmset, 0);
+      const kasKecil = outletShifts.reduce((s, r) => s + calcShiftMetrics(r).totalExpense, 0);
+
+      // Owner expenses covering this outlet (allocated evenly if shared across multiple outlets)
+      const ownerExp = ownerExpenses.reduce((s, e) => {
+        if (!e.outletIds.includes(o.id)) return s;
+        const share = Math.max(1, e.outletIds.length);
+        return s + Math.round(e.amount / share);
+      }, 0);
+
+      // Paid payrolls overlapping this period (grossPay = true labor cost)
+      const payrollCost = payrolls.reduce((s, p) => {
+        const itemsSum = p.items.reduce((acc, it) => {
+          if (it.outletId === o.id) return acc + it.grossPay;
+          if (it.outletId === 'all') return acc + Math.round(it.grossPay / outletCount);
+          return acc;
+        }, 0);
+        return s + itemsSum;
+      }, 0);
+
+      const netProfit = omset - kasKecil - ownerExp - payrollCost;
+      const margin = omset > 0 ? Math.round((netProfit / omset) * 1000) / 10 : 0;
+      return { outlet: o, omset, kasKecil, ownerExp, payrollCost, netProfit, margin };
+    });
+
+    const totals = rows.reduce(
+      (acc, r) => ({
+        omset: acc.omset + r.omset,
+        kasKecil: acc.kasKecil + r.kasKecil,
+        ownerExp: acc.ownerExp + r.ownerExp,
+        payrollCost: acc.payrollCost + r.payrollCost,
+        netProfit: acc.netProfit + r.netProfit,
+      }),
+      { omset: 0, kasKecil: 0, ownerExp: 0, payrollCost: 0, netProfit: 0 }
+    );
+    const margin = totals.omset > 0 ? Math.round((totals.netProfit / totals.omset) * 1000) / 10 : 0;
+    return { rows, totals, margin };
+  }, [outlets, outletFilter, shifts, ownerExpenses, payrolls]);
   const chartColors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)'];
 
   return (
@@ -430,7 +477,55 @@ export default function OwnerDashboardView({
           </div>
         </div>
 
-        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4">
+        {/* Mobile Compact Cards (<640px) */}
+        <div className="sm:hidden space-y-2.5">
+          {todayCards.map((c) => (
+            <div key={c.outlet.id} className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--foreground)]">{c.outlet.name}</div>
+                  {c.outlet.location && (
+                    <div className="text-[11px] text-[var(--muted-foreground)]">{c.outlet.location}</div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenShift(c.outlet.id, today, c.suggestedShift)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium shrink-0 cursor-pointer"
+                >
+                  Audit &rarr;
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2 tabular-nums">
+                <div className="p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                  <div className="text-[10px] text-[var(--muted-foreground)]">Omset</div>
+                  <div className="text-xs font-semibold mt-0.5">{formatRp(c.omsetToday)}</div>
+                </div>
+                <div className="p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                  <div className="text-[10px] text-[var(--muted-foreground)]">Belanja</div>
+                  <div className="text-xs font-semibold text-[var(--error)] mt-0.5">{formatRp(c.expenseToday)}</div>
+                </div>
+                <div className="p-2 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                  <div className="text-[10px] text-[var(--muted-foreground)]">Saldo Kas</div>
+                  <div className="text-xs font-semibold text-[var(--primary)] mt-0.5">{formatRp(c.runningCash)}</div>
+                </div>
+              </div>
+              <div className="pt-2 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[var(--muted-foreground)]">S1:</span>
+                  <StatusBadge status={c.shift1Status} diff={c.shift1Diff} />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[var(--muted-foreground)]">S2:</span>
+                  <StatusBadge status={c.shift2Status} diff={c.shift2Diff} />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Tablet & Desktop Table (>=640px) */}
+        <div className="hidden sm:block bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4">
           <div className="-mx-3 px-3 sm:mx-0 sm:px-0 overflow-x-auto">
             <table className="w-full min-w-[680px] text-xs text-left border-collapse tabular-nums">
               <thead>
@@ -681,12 +776,13 @@ export default function OwnerDashboardView({
 
           {/* Tabbed Detail Area */}
           <section className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
-            <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-[var(--card-border)]">
+            <div className="-mx-4 px-4 sm:mx-0 sm:px-0 flex overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1.5 pb-3 border-b border-[var(--card-border)]">
               {(
                 [
                   { id: 'shifts' as const, label: `Laporan Shift (${shifts.length})` },
                   { id: 'expenses' as const, label: `Pengeluaran (${allExpenses.length + ownerExpenses.length})` },
                   { id: 'cashdrops' as const, label: `Setor Owner/Bank (${allCashDrops.length})` },
+                  { id: 'pnl' as const, label: 'Laba Rugi (P&L)' },
                   { id: 'audit' as const, label: `Audit & Selisih (${alerts.length + allCorrections.length})` },
                 ] as const
               ).map((t) => (
@@ -694,7 +790,7 @@ export default function OwnerDashboardView({
                   key={t.id}
                   type="button"
                   onClick={() => setDetailTab(t.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     detailTab === t.id
                       ? 'bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold'
                       : 'bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
@@ -1109,7 +1205,120 @@ export default function OwnerDashboardView({
               </div>
             )}
 
-            {/* TAB 4: AUDIT & SELISIH */}
+            {/* TAB 4: LABA RUGI (P&L) */}
+            {detailTab === 'pnl' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 tabular-nums">
+                  <div className="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                    <div className="text-[11px] text-[var(--muted-foreground)]">Total Omset</div>
+                    <div className="text-sm font-semibold mt-0.5">{formatRp(pnlData.totals.omset)}</div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                    <div className="text-[11px] text-[var(--muted-foreground)]">(-) Kas Kecil</div>
+                    <div className="text-sm font-semibold text-[var(--error)] mt-0.5">
+                      {formatRp(pnlData.totals.kasKecil)}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                    <div className="text-[11px] text-[var(--muted-foreground)]">(-) Belanja Owner</div>
+                    <div className="text-sm font-semibold text-[var(--error)] mt-0.5">
+                      {formatRp(pnlData.totals.ownerExp)}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-[var(--background)] border border-[var(--card-border)]">
+                    <div className="text-[11px] text-[var(--muted-foreground)]">(-) Payroll (Paid)</div>
+                    <div className="text-sm font-semibold text-[var(--error)] mt-0.5">
+                      {formatRp(pnlData.totals.payrollCost)}
+                    </div>
+                  </div>
+                  <div className="col-span-2 lg:col-span-1 p-3 rounded-lg bg-[var(--secondary)]/60 border border-[var(--border)]">
+                    <div className="text-[11px] text-[var(--muted-foreground)]">Estimasi Laba Bersih</div>
+                    <div
+                      className={`text-sm font-bold mt-0.5 ${
+                        pnlData.totals.netProfit >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'
+                      }`}
+                    >
+                      {formatRp(pnlData.totals.netProfit)}{' '}
+                      <span className="text-[11px] font-medium">({pnlData.margin}%)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto">
+                  <table className="w-full min-w-[680px] text-xs text-left border-collapse tabular-nums">
+                    <thead>
+                      <tr className="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                        <th className="py-2 pr-3 font-medium">Outlet</th>
+                        <th className="py-2 px-2 font-medium text-right">Omset</th>
+                        <th className="py-2 px-2 font-medium text-right">Kas Kecil</th>
+                        <th className="py-2 px-2 font-medium text-right">Belanja Owner</th>
+                        <th className="py-2 px-2 font-medium text-right">Payroll (Paid)</th>
+                        <th className="py-2 px-2 font-medium text-right">Laba Bersih</th>
+                        <th className="py-2 pl-2 font-medium text-right">Margin</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--card-border)]">
+                      {pnlData.rows.map((r) => (
+                        <tr key={r.outlet.id} className="hover:bg-[var(--background)]">
+                          <td className="py-2.5 pr-3 font-medium whitespace-nowrap">{r.outlet.name}</td>
+                          <td className="py-2.5 px-2 text-right font-semibold whitespace-nowrap">
+                            {formatRp(r.omset)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-[var(--error)] whitespace-nowrap">
+                            {formatRp(r.kasKecil)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-[var(--error)] whitespace-nowrap">
+                            {formatRp(r.ownerExp)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-[var(--error)] whitespace-nowrap">
+                            {formatRp(r.payrollCost)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2 text-right font-bold whitespace-nowrap ${
+                              r.netProfit >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'
+                            }`}
+                          >
+                            {formatRp(r.netProfit)}
+                          </td>
+                          <td className="py-2.5 pl-2 text-right text-[var(--muted-foreground)] whitespace-nowrap">
+                            {r.margin}%
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t border-[var(--border)] bg-[var(--secondary)]/50 font-semibold">
+                        <td className="py-2 pr-3">Total</td>
+                        <td className="py-2 px-2 text-right whitespace-nowrap">{formatRp(pnlData.totals.omset)}</td>
+                        <td className="py-2 px-2 text-right text-[var(--error)] whitespace-nowrap">
+                          {formatRp(pnlData.totals.kasKecil)}
+                        </td>
+                        <td className="py-2 px-2 text-right text-[var(--error)] whitespace-nowrap">
+                          {formatRp(pnlData.totals.ownerExp)}
+                        </td>
+                        <td className="py-2 px-2 text-right text-[var(--error)] whitespace-nowrap">
+                          {formatRp(pnlData.totals.payrollCost)}
+                        </td>
+                        <td
+                          className={`py-2 px-2 text-right font-bold whitespace-nowrap ${
+                            pnlData.totals.netProfit >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'
+                          }`}
+                        >
+                          {formatRp(pnlData.totals.netProfit)}
+                        </td>
+                        <td className="py-2 pl-2 text-right whitespace-nowrap">{pnlData.margin}%</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+
+                <p className="text-[11px] text-[var(--muted-foreground)]">
+                  Catatan: Pengeluaran langsung owner yang mencakup beberapa outlet dibagi rata ke outlet terpilih, dan beban payroll dihitung dari slip gaji berstatus <strong>Paid</strong> yang periodenya masuk filter aktif.
+                </p>
+              </div>
+            )}
+
+            {/* TAB 5: AUDIT & SELISIH */}
             {detailTab === 'audit' && (
               <div className="space-y-4">
                 <div className="space-y-2">
